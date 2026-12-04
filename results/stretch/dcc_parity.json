@@ -1,0 +1,45 @@
+{
+  "dcc_version": "1.2.12",
+  "cases": [
+    {
+      "case": "minor_rename",
+      "core": "BLOCK",
+      "core_reason": "BREAKING_REQUIRES_MAJOR",
+      "breaking_exit": 1,
+      "ci_exit": 0,
+      "breaking_tail": [
+        "│ INFO     │ Updated │ untested  │ version                                                    │ 1.4.0     │ 1.5.0     │ Changed contract at version    │",
+        "│          │         │           │                                                            │           │           │ from '1.4.0' to '1.5.0'        │",
+        "╰──────────┴─────────┴───────────┴────────────────────────────────────────────────────────────┴───────────┴───────────┴────────────────────────────────╯"
+      ],
+      "junit": "dcc_minor_rename.xml"
+    },
+    {
+      "case": "major_unapproved",
+      "core": "BLOCK",
+      "core_reason": "MISSING_CONSUMER_APPROVAL",
+      "breaking_exit": 1,
+      "ci_exit": 0,
+      "breaking_tail": [
+        "│ INFO     │ Updated │ untested  │ version                                                    │ 1.4.0     │ 2.0.0     │ Changed contract at version    │",
+        "│          │         │           │                                                            │           │           │ from '1.4.0' to '2.0.0'        │",
+        "╰──────────┴─────────┴───────────┴────────────────────────────────────────────────────────────┴───────────┴───────────┴────────────────────────────────╯"
+      ],
+      "junit": "dcc_major_unapproved.xml"
+    },
+    {
+      "case": "major_approved",
+      "core": "PASS",
+      "core_reason": "MIGRATION_VERIFIED",
+      "breaking_exit": 1,
+      "ci_exit": 0,
+      "breaking_tail": [
+        "│ INFO     │ Updated │ untested  │ version                                                    │ 1.4.0     │ 2.0.0     │ Changed contract at version    │",
+        "│          │         │           │                                                            │           │           │ from '1.4.0' to '2.0.0'        │",
+        "╰──────────┴─────────┴───────────┴────────────────────────────────────────────────────────────┴───────────┴───────────┴────────────────────────────────╯"
+      ],
+      "junit": "dcc_major_approved.xml"
+    }
+  ],
+  "explanation": "datacontract-cli so cấu trúc và schema giữa hai hợp đồng (breaking) và chạy các kiểm tra trên server lab (ci). Nó không biết registry phê duyệt gắn digest của tệp candidate, danh sách consumer bắt buộc hay migration, nên đã báo breaking (mã 1) cả ở ca major_approved mà cổng core cho PASS, và ci (mã 0) đạt cả ở hai ca core BLOCK vì chỉ kiểm dữ liệu fixture theo schema của candidate. Phê duyệt là điều kiện của cổng core, không phải của CLI."
+}
