@@ -1,3 +1,15 @@
+from datetime import datetime
+from fractions import Fraction
+from math import isfinite
+from statistics import mean, stdev
+
+
+def _number(value, name="giá trị"):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+        raise ValueError(f"{name} phải là số hữu hạn")
+    return value
+
+
 def volume_check(baseline: int, observed: int, minimum: float = 0.75) -> dict:
     """Nhận số hàng nền, số quan sát cùng cửa sổ và ngưỡng tối thiểu.
     Trả {"volume_ratio": float hoặc None, "action": "WARN" hoặc "PASS"}.
@@ -6,7 +18,15 @@ def volume_check(baseline: int, observed: int, minimum: float = 0.75) -> dict:
 
     Khi bị kẹt, xem docs/PSEUDOCODE.md và Ch5 s45–s58.
     """
-    raise NotImplementedError("TODO S6: volume_check")
+    _number(baseline), _number(observed), _number(minimum, "ngưỡng")
+    if baseline < 0 or observed < 0:
+        raise ValueError("Số hàng không được âm")
+    if not 0 <= minimum <= 1:
+        raise ValueError("Ngưỡng phải nằm trong đoạn [0, 1]")
+    if baseline == 0:
+        return {"volume_ratio": None, "action": "WARN"}
+    low = Fraction(str(minimum)) * Fraction(baseline) > Fraction(observed)
+    return {"volume_ratio": observed / baseline, "action": "WARN" if low else "PASS"}
 
 
 def freshness_check(checked_at: str, latest_published_at: str, max_minutes: float = 15) -> dict:
@@ -18,7 +38,20 @@ def freshness_check(checked_at: str, latest_published_at: str, max_minutes: floa
 
     Khi bị kẹt, xem docs/PSEUDOCODE.md và Ch5 s45–s58.
     """
-    raise NotImplementedError("TODO S6: freshness_check")
+    def moment(text):
+        value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if value.tzinfo is None:
+            raise ValueError("Mốc thời gian cần có múi giờ")
+        return value
+
+    _number(max_minutes, "ngưỡng")
+    if max_minutes <= 0:
+        raise ValueError("Ngưỡng phải dương")
+    checked, latest = moment(checked_at), moment(latest_published_at)
+    if latest > checked:
+        raise ValueError("Mốc công bố nằm sau thời điểm kiểm")
+    age = (checked - latest).total_seconds() / 60
+    return {"age_minutes": age, "action": "WARN" if age > max_minutes else "PASS"}
 
 
 def baseline_band(history: list, observed, sensitivity: float = 3, direction: str = "drop") -> dict:
@@ -33,7 +66,24 @@ def baseline_band(history: list, observed, sensitivity: float = 3, direction: st
 
     Khi bị kẹt, xem docs/PSEUDOCODE.md và Ch5 s45–s58.
     """
-    raise NotImplementedError("TODO S6: baseline_band")
+    if direction not in ("drop", "spike", "both"):
+        raise ValueError("direction chỉ nhận drop, spike hoặc both")
+    if len(history) < 2:
+        raise ValueError("Cần ít nhất 2 điểm lịch sử")
+    for value in history:
+        if _number(value, "lịch sử") < 0:
+            raise ValueError("Lịch sử không được có giá trị âm")
+    _number(observed, "giá trị quan sát")
+    if _number(sensitivity, "sensitivity") <= 0:
+        raise ValueError("sensitivity phải dương")
+    expected, spread = mean(history), stdev(history)
+    lower, upper = expected - sensitivity * spread, expected + sensitivity * spread
+    below, above = observed < lower, observed > upper
+    warn = {"drop": below, "spike": above, "both": below or above}[direction]
+    z_score = (observed - expected) / spread if spread else None
+    return {"expected": round(expected, 2), "lower": round(lower, 2), "upper": round(upper, 2),
+            "z_score": None if z_score is None else round(z_score, 2),
+            "action": "WARN" if warn else "PASS"}
 
 
 def distribution_check(history: list, observed: dict, value: str = "paid", sensitivity: float = 3) -> dict:
@@ -45,7 +95,18 @@ def distribution_check(history: list, observed: dict, value: str = "paid", sensi
 
     Khi bị kẹt, xem docs/PSEUDOCODE.md và Ch5 s45–s58.
     """
-    raise NotImplementedError("TODO S6: distribution_check")
+    def share(batch):
+        counts = [_number(count, "số hàng") for count in batch.values()]
+        if any(count < 0 for count in counts):
+            raise ValueError("Số hàng không được âm")
+        total = sum(counts)
+        if total == 0:
+            raise ValueError("Lô có tổng 0 hàng")
+        return batch.get(value, 0) / total
+
+    current = share(observed)
+    band = baseline_band([share(batch) for batch in history], current, sensitivity, "both")
+    return {"share": current, **band}
 
 
 def slo_check(good: int, total: int, target: float = 0.99) -> dict:
@@ -57,4 +118,17 @@ def slo_check(good: int, total: int, target: float = 0.99) -> dict:
 
     Khi bị kẹt, xem docs/PSEUDOCODE.md và Ch5 s45–s58.
     """
-    raise NotImplementedError("TODO S6: slo_check")
+    for count in (good, total):
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError("Số lượt phải là số nguyên không âm")
+    if good > total:
+        raise ValueError("good không được lớn hơn total")
+    if not 0 < _number(target, "target") < 1:
+        raise ValueError("target phải nằm trong (0, 1)")
+    if total == 0:
+        return {"sli": None, "budget_remaining": None, "action": "PASS"}
+    goal = Fraction(str(target))
+    sli = Fraction(good, total)
+    budget = 1 - Fraction(total - good) / ((1 - goal) * total)
+    return {"sli": float(sli), "budget_remaining": float(budget),
+            "action": "PASS" if sli >= goal else "WARN"}

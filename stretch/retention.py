@@ -7,6 +7,18 @@ Căn cứ (đọc docs/LEGAL_NOTES.md, không phải tư vấn pháp lý):
 - Nghị định 356/2025/NĐ-CP Điều 5 khoản 2–5: phản hồi 02 ngày làm việc, thực hiện trong 10/15/20 ngày.
 """
 
+from datetime import datetime, timedelta, timezone
+
+from lib.clock import parse_utc, utc
+
+
+def _years_later(moment, years):
+    try:
+        return moment.replace(year=moment.year + years)
+    except ValueError:  # 29/02
+        return moment.replace(year=moment.year + years, day=28)
+
+
 BREACH_MIN_YEARS = 5
 UNIT_DAYS = {"d": 1, "day": 1, "days": 1, "y": 365, "year": 365, "years": 365}
 # (thời hạn thực hiện, gia hạn tối đa) theo ngày, Điều 5 Nghị định 356/2025/NĐ-CP.
@@ -23,7 +35,15 @@ def contract_retention_days(contract: dict) -> dict:
     Trả {element: số ngày}; element thiếu thì dùng khóa "*". Đơn vị theo UNIT_DAYS
     (1 năm = 365 ngày, ghi rõ giả định). Đơn vị lạ thì ném ValueError.
     """
-    raise NotImplementedError("TODO S14: contract_retention_days")
+    result = {}
+    for item in contract.get("slaProperties", []):
+        if item.get("property") != "retention":
+            continue
+        unit = item.get("unit")
+        if unit not in UNIT_DAYS:
+            raise ValueError(f"Đơn vị retention lạ: {unit!r}")
+        result[item.get("element", "*")] = int(item["value"]) * UNIT_DAYS[unit]
+    return result
 
 
 def retention_plan(assets: list, now: str) -> list:
@@ -39,7 +59,39 @@ def retention_plan(assets: list, now: str) -> list:
     không sớm hơn remediated_at cùng ngày tháng của 5 năm sau. aggregate thiếu retention thì "keep"
     với expires_at None. expires_at dạng "...Z" hoặc None.
     """
-    raise NotImplementedError("TODO S14: retention_plan")
+    current = parse_utc(now)
+    plan = []
+    for asset in sorted(assets, key=lambda row: row["id"]):
+        days, kind = asset.get("retention_days"), asset["kind"]
+        expires = None
+        violation = False
+        if kind == "breach_record":
+            remediated = asset.get("remediated_at")
+            if days is None or remediated is None:
+                violation = True
+            else:
+                start = parse_utc(remediated)
+                floor = _years_later(start, BREACH_MIN_YEARS)
+                raw = start + timedelta(days=days)
+                if raw < floor:
+                    violation = True
+                expires = max(raw, floor)
+        elif days is None:
+            violation = kind == "personal"
+        else:
+            expires = parse_utc(asset["created_at"]) + timedelta(days=days)
+        if violation:
+            action, stamp = "policy_violation", None
+        elif expires is None:
+            action, stamp = "keep", None
+        else:
+            stamp = utc(expires)
+            if current < expires:
+                action = "keep"
+            else:
+                action = "retain_legal_hold" if asset.get("legal_hold") else "purge"
+        plan.append({"id": asset["id"], "action": action, "expires_at": stamp})
+    return plan
 
 
 def dsar_deadlines(request_type: str, received_at: str, holidays: list | None = None,
@@ -50,4 +102,15 @@ def dsar_deadlines(request_type: str, received_at: str, holidays: list | None = 
     - complete_by: cộng số ngày theo lịch của DSAR_RULES, cộng thêm phần gia hạn nếu extended.
     Loại yêu cầu lạ thì ném ValueError. Ngày tính theo UTC để bài kiểm ổn định.
     """
-    raise NotImplementedError("TODO S14: dsar_deadlines")
+    if request_type not in DSAR_RULES:
+        raise ValueError(f"Loại yêu cầu lạ: {request_type!r}")
+    off = {datetime.fromisoformat(day).date() for day in (holidays or [])}
+    received = parse_utc(received_at)
+    moment, remaining = received, 2
+    while remaining:
+        moment += timedelta(days=1)
+        if moment.weekday() < 5 and moment.date() not in off:
+            remaining -= 1
+    days, extra = DSAR_RULES[request_type]
+    total = days + (extra if extended else 0)
+    return {"respond_by": utc(moment), "complete_by": utc(received + timedelta(days=total))}

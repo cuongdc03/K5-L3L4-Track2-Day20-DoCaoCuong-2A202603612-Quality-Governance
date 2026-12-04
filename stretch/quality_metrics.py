@@ -5,6 +5,9 @@ rồi Prometheus scrape Pushgateway với honor_labels: true. Bài này viết �
 bằng tay để hiểu nó; khi làm thật có thể dùng prometheus-client (CollectorRegistry + push_to_gateway).
 """
 
+from lib.clock import parse_utc
+
+
 ACTION_LEVEL = {"PASS": 0, "WARN": 1, "QUARANTINE": 2, "HOLD": 3}
 
 
@@ -20,11 +23,43 @@ def render_metrics(rules: list, batch_action: str, finished_at: str) -> str:
     Nhãn sắp theo tên; giá trị nhãn thoát \\ thành \\\\, " thành \\" và xuống dòng thành \\n.
     Mẫu trong cùng họ sắp theo rule_id. Văn bản kết thúc bằng một ký tự xuống dòng.
     """
-    raise NotImplementedError("TODO S13: render_metrics")
+    def escape(text):
+        return str(text).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+    def labels(**pairs):
+        return "{" + ",".join(f'{k}="{escape(v)}"' for k, v in sorted(pairs.items())) + "}"
+
+    ordered = sorted(rules, key=lambda rule: rule["rule_id"])
+    families = [
+        ("n20_quality_rule_pass_ratio", "Ty le dat cua luat chat luong (0-1).",
+         [(labels(dimension=r["dimension"], rule_id=r["rule_id"]), round(r["pass_rate"] / 100, 4))
+          for r in ordered if r["pass_rate"] is not None]),
+        ("n20_quality_rule_eligible_rows", "So don vi du dieu kien cua luat.",
+         [(labels(dimension=r["dimension"], rule_id=r["rule_id"]), r["eligible_count"]) for r in ordered]),
+        ("n20_quality_batch_action_level", "Muc hanh dong cua batch: 0 PASS, 1 WARN, 2 QUARANTINE, 3 HOLD.",
+         [("", ACTION_LEVEL[batch_action])]),
+    ]
+    if batch_action in ("PASS", "WARN"):
+        families.append(("n20_quality_last_success_timestamp_seconds",
+                         "Moc epoch giay cua batch thanh cong gan nhat.",
+                         [("", parse_utc(finished_at).timestamp())]))
+    lines = []
+    for name, help_text, samples in families:
+        lines += [f"# HELP {name} {help_text}", f"# TYPE {name} gauge"]
+        lines += [f"{name}{label} {value}" for label, value in samples]
+    return "\n".join(lines) + "\n"
 
 
 def push_metrics(text: str, gateway_url: str, job: str = "n20_quality") -> int:
     """Tùy chọn, cần Pushgateway (compose profile obs). Gửi PUT {gateway_url}/metrics/job/{job}
     với Content-Type "text/plain; version=0.0.4". Trả mã HTTP. Chỉ chạy với địa chỉ 127.0.0.1.
     """
-    raise NotImplementedError("TODO S13: push_metrics")
+    from urllib.parse import urlparse
+    from urllib.request import Request, urlopen
+
+    if urlparse(gateway_url).hostname != "127.0.0.1":
+        raise ValueError("Chỉ đẩy tới địa chỉ 127.0.0.1")
+    request = Request(f"{gateway_url.rstrip('/')}/metrics/job/{job}", data=text.encode("utf-8"),
+                      method="PUT", headers={"Content-Type": "text/plain; version=0.0.4"})
+    with urlopen(request, timeout=10) as response:
+        return response.status
